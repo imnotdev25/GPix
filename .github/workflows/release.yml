@@ -6,6 +6,7 @@ name: release
 #
 #   Server (Go):  linux/macos/windows, amd64 + arm64 — cross-compiled from one
 #                 Linux runner (the server is pure-Go / CGO-free).
+#   Mount (Go):   gpix-fuse for the same systems, built in the same job.
 #   App (Flutter): Android APK, plus the Linux, macOS and Windows desktop
 #                 packages built by desktop.yml.
 #   iOS is not built here — the App Store / device install needs code signing.
@@ -22,7 +23,7 @@ permissions:
 jobs:
   # ---------------------------------------------------------------- Go server
   server:
-    name: Server binaries
+    name: Server binaries and mount tool
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -50,8 +51,19 @@ jobs:
               tar -czf "dist/${name}.tar.gz" "$bin" README.md LICENSE
             fi
             rm -f "$bin"
+            # The mount tool for the same system (cmd/gpix-fuse): FUSE on Linux,
+            # macFUSE on macOS, WinFsp on Windows. Also CGO-free.
+            bin="gpix-fuse"; [ "$GOOS" = "windows" ] && bin="gpix-fuse.exe"
+            go build -tags "nodynamic wasm2go" -trimpath -ldflags "-s -w" -o "$bin" ./cmd/gpix-fuse
+            name="gpix-fuse_${VERSION}_${GOOS}_${GOARCH}"
+            if [ "$GOOS" = "windows" ]; then
+              zip -q "dist/${name}.zip" "$bin" README.md LICENSE
+            else
+              tar -czf "dist/${name}.tar.gz" "$bin" README.md LICENSE
+            fi
+            rm -f "$bin"
           done
-          ( cd dist && sha256sum gpix_* > checksums-server.txt )
+          ( cd dist && sha256sum gpix_* > checksums-server.txt && sha256sum gpix-fuse_* > checksums-fuse.txt )
       - uses: actions/upload-artifact@v4
         with:
           name: server
@@ -119,6 +131,8 @@ jobs:
             Automated cross-platform build for `${{ github.ref_name }}`.
 
             **Server (Go)** — `gpix_<ver>_<os>_<arch>.tar.gz` / `.zip` for Linux and macOS (amd64 + arm64) and Windows (amd64). Verify downloads against `checksums-server.txt`.
+
+            **Mount tool (Go)** — `gpix-fuse_<ver>_<os>_<arch>.tar.gz` / `.zip` for the same systems, with `checksums-fuse.txt`. It mounts the library as a folder: needs FUSE on Linux, [macFUSE](https://osxfuse.github.io) on macOS and [WinFsp](https://winfsp.dev) on Windows (where it mounts at a free drive letter). Usage: `./gpix-fuse -data <server folder> -mount /mnt/gpix`.
 
             **Docker** — `docker pull ghcr.io/${{ github.repository_owner }}/gpix:latest` (linux/amd64 + linux/arm64; the version tag drops the leading `v`).
 

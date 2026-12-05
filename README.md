@@ -258,6 +258,39 @@ Output: `OK <path>\t<media_key>` or `SKIP <path>\t<media_key>` per file on stdou
 
 The CLI is the fastest way to bulk-upload from a server. No web UI, no bot, just files in → media keys out.
 
+### Mount as a folder (Linux, macOS, Windows)
+
+`gpix-fuse` mounts the library as a folder, so a file manager or any program can open and save files in it. It is a separate binary; each release ships it next to the server as `gpix-fuse_<ver>_<os>_<arch>`.
+
+| System | Needs | Mount at |
+|---|---|---|
+| Linux | FUSE (in most distributions) | an empty folder, e.g. `/mnt/gpix` |
+| macOS | [macFUSE](https://osxfuse.github.io) | an empty folder, e.g. `~/gpix` |
+| Windows | [WinFsp](https://winfsp.dev) | a free drive letter, e.g. `X:` |
+
+```bash
+go build -tags "nodynamic wasm2go" -o gpix-fuse ./cmd/gpix-fuse
+./gpix-fuse -data /var/lib/gpix -mount /mnt/gpix   # Ctrl+C unmounts
+gpix-fuse.exe -mount X:                            # Windows: a drive letter
+```
+
+| Flag | Meaning |
+|---|---|
+| `-data <dir>` | the gpix server's folder: the one holding `accounts.db`, `albums.db`, `encryption.key` and `.env`. Defaults to `$GPIX_DATA_DIR`, then `.` |
+| `-mount <dir>` | folder to mount on, or a free drive letter such as `X:` on Windows (required) |
+| `-account <id\|name>` | account to mount. Defaults to the active one |
+| `-ro` | read-only |
+| `-allow-other` | let other users use the mount. On Linux needs `user_allow_other` in `/etc/fuse.conf` |
+| `-temp <dir>` | folder for downloads in progress and the read cache |
+| `-debug` | FUSE debug output |
+
+The mount shows `library/` (the listing as pages), `all/` (every file) and `albums/` (the gpix albums). Copying a file in uploads it with the server's settings, so it is encrypted and disguised when encryption is on. Deleting a file moves it to the Google Photos trash.
+
+- Files gpix disguised or encrypted are downloaded whole before they open. Plain photos and videos stream.
+- It can run beside a running server. The web UI shows files added or deleted through the mount after its next listing refresh.
+- macOS and Windows write housekeeping files (`.DS_Store`, `._name`, `Thumbs.db`, `desktop.ini`) beside the real ones. The mount accepts them and drops them; they never reach the library.
+- In Docker the container needs `--device /dev/fuse --cap-add SYS_ADMIN`; the mount is only visible inside it.
+
 ---
 
 ## Telegram bot
@@ -547,6 +580,7 @@ git push origin v0.1.0
 That publishes a GitHub Release containing:
 
 - **Server binaries** — Linux and macOS for amd64 + arm64, and Windows for amd64, cross-compiled from a single runner (the server is CGO-free), with `checksums-server.txt`.
+- **Mount tool** — `gpix-fuse` for the same systems, with `checksums-fuse.txt`; see [Mount as a folder](#mount-as-a-folder-linux-macos-windows).
 - **App builds** — an Android APK; a Windows installer and portable `.zip`; a Linux `.deb`, AppImage and `.tar.gz`; and a macOS `.dmg`. The desktop builds come from `.github/workflows/desktop.yml`. They're unsigned, so Windows SmartScreen and macOS Gatekeeper warn on first launch; the release notes say how to get past that.
 
 iOS is intentionally excluded — App Store / device installs require code signing; build it locally per [`app/README.md`](app/README.md).

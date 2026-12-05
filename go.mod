@@ -11,6 +11,8 @@ require github.com/amarnathcjd/gogram v1.7.3
 
 require (
 	github.com/gen2brain/heic v0.7.1
+	github.com/hanwen/go-fuse/v2 v2.9.0
+	github.com/winfsp/cgofuse v1.6.0
 	golang.org/x/crypto v0.53.0
 	golang.org/x/image v0.43.0
 	modernc.org/sqlite v1.52.0

@@ -55,3 +55,6 @@ vendor/
 
 node_modules
 *.tsbuildinfo
+
+
+graphify-out

@@ -204,6 +204,23 @@ func (b *Backend) Get(ctx context.Context, key string) (io.ReadCloser, store.Obj
 	if err != nil {
 		return nil, store.Object{}, err
 	}
+	return b.openItem(ctx, it)
+}
+
+// OpenKey returns the plaintext of the item with this Google media key, for
+// callers that work in media keys rather than filenames.
+func (b *Backend) OpenKey(ctx context.Context, mediaKey string) (io.ReadCloser, error) {
+	it, ok := b.lib.Peek(mediaKey)
+	if !ok {
+		return nil, store.ErrNotFound
+	}
+	rc, _, err := b.openItem(ctx, it)
+	return rc, err
+}
+
+// openItem downloads an item and returns it unwrapped and decrypted when gpix
+// stored it that way.
+func (b *Backend) openItem(ctx context.Context, it gpmc.MediaItem) (io.ReadCloser, store.Object, error) {
 	obj := objectFromItem(it)
 
 	dlURL, err := b.urls.get(ctx, it.MediaKey)
@@ -292,6 +309,36 @@ func (b *Backend) Put(ctx context.Context, key string, r io.Reader, _ int64, con
 	tf.Close()
 	etag := hex.EncodeToString(h.Sum(nil))
 
+	_, err = b.upload(ctx, tmpPath, key, size, contentType)
+	if err != nil {
+		return store.Object{}, err
+	}
+
+	if contentType == "" {
+		contentType = contentTypeFor(key, gpmc.KindUnknown)
+	}
+	return store.Object{
+		Key:         key,
+		Size:        size,
+		ModTime:     time.Now().UTC(),
+		ETag:        etag,
+		ContentType: contentType,
+	}, nil
+}
+
+// PutFile uploads the plaintext file at path under name and returns the media
+// key of the new item.
+func (b *Backend) PutFile(ctx context.Context, path, name string) (string, error) {
+	st, err := os.Stat(path)
+	if err != nil {
+		return "", err
+	}
+	return b.upload(ctx, path, name, st.Size(), "")
+}
+
+// upload uploads the plaintext file, encrypting and disguising it first when
+// gpix is set to, and returns the new item's media key.
+func (b *Backend) upload(ctx context.Context, tmpPath, key string, size int64, contentType string) (string, error) {
 	upOpts := gpmc.UploadOpts{Quality: b.opts.Quality, OverrideName: key}
 	// Use the photo's real capture date (EXIF) as its timestamp, not the upload
 	// time — read from the plaintext temp before it's encrypted or disguised.
@@ -307,13 +354,13 @@ func (b *Backend) Put(ctx context.Context, key string, r io.Reader, _ int64, con
 		// Encrypt, then disguise the ciphertext (it is no longer valid media).
 		encPath, eerr := encryptToTemp(b.opts.TempDir, tmpPath, key, size, b.opts.Crypt)
 		if eerr != nil {
-			return store.Object{}, fmt.Errorf("gpmcstore: encrypt: %w", eerr)
+			return "", fmt.Errorf("gpmcstore: encrypt: %w", eerr)
 		}
 		defer os.Remove(encPath)
 		os.Remove(tmpPath)
 		wrapped, werr := wrapToTemp(b.opts.TempDir, encPath, key)
 		if werr != nil {
-			return store.Object{}, fmt.Errorf("gpmcstore: disguise wrap: %w", werr)
+			return "", fmt.Errorf("gpmcstore: disguise wrap: %w", werr)
 		}
 		defer os.Remove(wrapped)
 		os.Remove(encPath)
@@ -323,7 +370,7 @@ func (b *Backend) Put(ctx context.Context, key string, r io.Reader, _ int64, con
 		if head, herr := readHead(tmpPath, 512); herr == nil && disguise.ShouldWrap(contentType, key, head) {
 			wrapped, werr := wrapToTemp(b.opts.TempDir, tmpPath, key)
 			if werr != nil {
-				return store.Object{}, fmt.Errorf("gpmcstore: disguise wrap: %w", werr)
+				return "", fmt.Errorf("gpmcstore: disguise wrap: %w", werr)
 			}
 			defer os.Remove(wrapped)
 			os.Remove(tmpPath)
@@ -334,23 +381,14 @@ func (b *Backend) Put(ctx context.Context, key string, r io.Reader, _ int64, con
 
 	res, err := b.gp.UploadFile(ctx, uploadPath, upOpts)
 	if err != nil {
-		return store.Object{}, fmt.Errorf("gpmcstore: upload: %w", err)
+		return "", fmt.Errorf("gpmcstore: upload: %w", err)
 	}
 	if res.Err != nil {
-		return store.Object{}, fmt.Errorf("gpmcstore: upload: %w", res.Err)
+		return "", fmt.Errorf("gpmcstore: upload: %w", res.Err)
 	}
 	b.invalidate()
 
-	if contentType == "" {
-		contentType = contentTypeFor(key, gpmc.KindUnknown)
-	}
-	return store.Object{
-		Key:         key,
-		Size:        size,
-		ModTime:     time.Now().UTC(),
-		ETag:        etag,
-		ContentType: contentType,
-	}, nil
+	return res.MediaKey, nil
 }
 
 func (b *Backend) Delete(ctx context.Context, key string) error {
