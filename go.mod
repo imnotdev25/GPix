@@ -2,6 +2,10 @@ module gpix
 
 go 1.25.0
 
+// Go 1.25.0 never finishes compiling the HEIC decoder for linux/arm64, which
+// stalled every release build. The go command switches to this one by itself.
+toolchain go1.27.4
+
 require (
 	github.com/cenkalti/backoff/v4 v4.3.0
 	google.golang.org/protobuf v1.36.6
